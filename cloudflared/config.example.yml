@@ -1,0 +1,15 @@
+# Optional alternative if you run a locally managed named tunnel via `cloudflared tunnel run`.
+# When using docker-compose.yml with TUNNEL_TOKEN from the Cloudflare Zero Trust dashboard,
+# you do NOT need this file.
+
+tunnel: YOUR_TUNNEL_UUID
+credentials-file: /etc/cloudflared/YOUR_TUNNEL_UUID.json
+
+ingress:
+  - hostname: studio.yourdomain.com
+    service: http://127.0.0.1:3000
+    originRequest:
+      http2Origin: true
+      connectTimeout: 30s
+      proxyReadTimeout: 180s
+  - service: http_status:404

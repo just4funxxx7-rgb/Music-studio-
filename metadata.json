@@ -1,0 +1,6 @@
+{
+  "name": "New Dawn Studio",
+  "description": "Prompt-driven music creation studio, hybrid DAW editor, and commercial copyright and licensing suite for New Dawn Industries.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
