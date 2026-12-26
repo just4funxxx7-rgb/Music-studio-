@@ -1,5 +1,6 @@
 import 'dotenv/config';
-import express, { Request, Response } from 'express';
+import crypto from 'crypto';
+import express, { Request, Response, NextFunction } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
@@ -193,6 +194,105 @@ app.use((_req: Request, res: Response, next) => {
 
 app.use(express.json({ limit: '1mb' }));
 
+// Optional Cloudflare Access JWT verification (activated when both env vars are configured).
+const CF_TEAM_DOMAIN_REGEX = /^[a-z0-9-]+\.cloudflareaccess\.com$/i;
+let cfJwksCache: { keys: Array<Record<string, unknown>>; expiresAt: number } | null = null;
+
+function base64UrlDecode(input: string): Buffer {
+  const padded = input.replace(/-/g, '+').replace(/_/g, '/');
+  return Buffer.from(padded + '='.repeat((4 - (padded.length % 4)) % 4), 'base64');
+}
+
+async function getCloudflareJwks(teamDomain: string): Promise<Array<Record<string, unknown>>> {
+  if (cfJwksCache && cfJwksCache.expiresAt > Date.now()) {
+    return cfJwksCache.keys;
+  }
+  const resp = await fetch(`https://${teamDomain}/cdn-cgi/access/certs`, {
+    headers: { Accept: 'application/json' },
+  });
+  if (!resp.ok) {
+    throw new Error(`Unable to fetch Cloudflare Access JWKS (HTTP ${resp.status}).`);
+  }
+  const json = (await resp.json()) as { keys?: Array<Record<string, unknown>> };
+  const keys = Array.isArray(json.keys) ? json.keys : [];
+  cfJwksCache = { keys, expiresAt: Date.now() + 60 * 60 * 1000 };
+  return keys;
+}
+
+async function verifyCloudflareAccess(req: Request, res: Response, next: NextFunction) {
+  if (req.path === '/health') {
+    next();
+    return;
+  }
+  const rawTeam = (process.env.CF_ACCESS_TEAM_DOMAIN || '').trim().replace(/^https?:\/\//i, '').replace(/\/.*$/, '');
+  const expectedAud = (process.env.CF_ACCESS_AUD || '').trim();
+  if (!rawTeam || !expectedAud) {
+    next();
+    return;
+  }
+  if (!CF_TEAM_DOMAIN_REGEX.test(rawTeam)) {
+    res.status(500).json({ error: 'Invalid CF_ACCESS_TEAM_DOMAIN format configured on server.' });
+    return;
+  }
+  const token = req.get('Cf-Access-Jwt-Assertion');
+  if (!token) {
+    res.status(401).json({ error: 'Cloudflare Access authentication token required.' });
+    return;
+  }
+  const parts = token.split('.');
+  if (parts.length !== 3) {
+    res.status(401).json({ error: 'Malformed Cloudflare Access token.' });
+    return;
+  }
+  try {
+    const header = JSON.parse(base64UrlDecode(parts[0]).toString('utf8')) as { alg?: string; kid?: string };
+    const payload = JSON.parse(base64UrlDecode(parts[1]).toString('utf8')) as {
+      iss?: string;
+      aud?: string | string[];
+      exp?: number;
+      nbf?: number;
+      email?: string;
+    };
+    if (header.alg !== 'RS256' || !header.kid) {
+      res.status(401).json({ error: 'Unsupported token algorithm.' });
+      return;
+    }
+    const keys = await getCloudflareJwks(rawTeam);
+    const jwk = keys.find((k) => k.kid === header.kid);
+    if (!jwk) {
+      cfJwksCache = null;
+      res.status(401).json({ error: 'Signing key not recognized.' });
+      return;
+    }
+    const publicKey = crypto.createPublicKey({ key: jwk as crypto.JsonWebKey, format: 'jwk' });
+    const signedData = Buffer.from(`${parts[0]}.${parts[1]}`, 'utf8');
+    const signature = base64UrlDecode(parts[2]);
+    const validSig = crypto.verify('RSA-SHA256', signedData, publicKey, signature);
+    if (!validSig) {
+      res.status(401).json({ error: 'Invalid Cloudflare Access token signature.' });
+      return;
+    }
+    const nowSec = Math.floor(Date.now() / 1000);
+    const audList = Array.isArray(payload.aud) ? payload.aud : [payload.aud];
+    if (
+      payload.iss !== `https://${rawTeam}` ||
+      !audList.includes(expectedAud) ||
+      (typeof payload.exp === 'number' && payload.exp <= nowSec) ||
+      (typeof payload.nbf === 'number' && payload.nbf > nowSec)
+    ) {
+      res.status(401).json({ error: 'Cloudflare Access token claims rejected.' });
+      return;
+    }
+    res.locals.cfAccessEmail = payload.email || '';
+    next();
+  } catch (err) {
+    console.error('[CF Access Verify Error]', err instanceof Error ? err.message : String(err));
+    res.status(401).json({ error: 'Cloudflare Access verification failed.' });
+  }
+}
+
+app.use('/api', verifyCloudflareAccess);
+
 // Health check
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({
@@ -200,6 +300,7 @@ app.get('/api/health', (_req: Request, res: Response) => {
     model: MODEL_NAME,
     configured: Boolean(process.env.GEMINI_API_KEY),
     hfConfigured: Boolean(process.env.HF_TOKEN && process.env.HF_TOKEN.trim()),
+    cfAccessEnforced: Boolean(process.env.CF_ACCESS_TEAM_DOMAIN && process.env.CF_ACCESS_AUD),
   });
 });
 

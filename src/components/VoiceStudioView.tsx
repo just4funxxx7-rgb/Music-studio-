@@ -42,6 +42,7 @@ interface VoiceStudioViewProps {
     content: string,
     subFolderName?: string
   ) => Promise<void>;
+  onSaveVoiceProfileToCloud?: (profile: VoiceTrainingProfile) => Promise<void>;
   onConnectDrivePrompt: () => void;
   onImportTakeToStudio: (take: VoiceTake) => Promise<void>;
   notify: (msg: string) => void;
@@ -104,6 +105,7 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
   hfConfigured,
   onSaveDatasetToDrive,
   onSaveColabNotebookToDrive,
+  onSaveVoiceProfileToCloud,
   onConnectDrivePrompt,
   onImportTakeToStudio,
   notify,
@@ -120,6 +122,8 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
 
   // Processing state
   const [cleaningId, setCleaningId] = useState<string | null>(null);
+  const [batchCleaningProgress, setBatchCleaningProgress] = useState<string | null>(null);
+  const [savingProfileCloud, setSavingProfileCloud] = useState(false);
   const [transcribingId, setTranscribingId] = useState<string | null>(null);
   const [whisperingId, setWhisperingId] = useState<string | null>(null);
   const [buildingBlueprint, setBuildingBlueprint] = useState(false);
@@ -315,6 +319,37 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
     } finally {
       setCleaningId(null);
     }
+  };
+
+  const handleCleanAllTakes = async () => {
+    const pending = takes.filter((t) => !t.cleaned);
+    if (pending.length === 0) return;
+    setVoiceError(null);
+    for (let i = 0; i < pending.length; i++) {
+      const take = pending[i];
+      setBatchCleaningProgress(`${i + 1}/${pending.length}`);
+      setCleaningId(take.id);
+      try {
+        const { wavBlob, report } = await cleanAndNormalizeVocalBlob(take.blob);
+        const sha256 = await computeSha256(wavBlob);
+        const newUrl = URL.createObjectURL(wavBlob);
+        const cleanName = `${take.fileName.replace(/\.[^.]+$/, '')}-clean-44k.wav`;
+        URL.revokeObjectURL(take.url);
+        setTakes((prev) =>
+          prev.map((t) =>
+            t.id === take.id
+              ? { ...t, blob: wavBlob, url: newUrl, fileName: cleanName, cleaned: true, sha256, report }
+              : t
+          )
+        );
+      } catch (err) {
+        setVoiceError(`Failed on "${take.title}": ${err instanceof Error ? err.message : 'Cleanup error.'}`);
+        break;
+      }
+    }
+    setCleaningId(null);
+    setBatchCleaningProgress(null);
+    notify(`Batch cleaned ${pending.length} vocal take(s) to 44.1kHz mono WAV.`);
   };
 
   const handleTranscribeTake = async (take: VoiceTake) => {
@@ -589,15 +624,28 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
           <div className="min-w-[210px] space-y-1.5">
             <div className="flex justify-between text-xs font-mono tabular-nums">
               <span className="text-[#9aa3b2]">Dataset goal</span>
-              <span className="text-[#f2f1ed]">
+              <div className="text-xs font-mono tabular-nums text-[#9aa3b2]">
                 {formatDuration(totalDurationSec)} / 10:00
-              </span>
+              </div>
             </div>
             <div className="h-2 overflow-hidden rounded-full bg-[#1b1f27]">
               <div
                 className="h-full bg-[#e59a2b] transition-[width] duration-200"
                 style={{ width: `${progressPct}%` }}
               />
+            </div>
+            <div className="flex flex-wrap items-center gap-x-2 text-[11px] text-[#8d96a6]">
+              {(['Speaking', 'Verse', 'Chorus', 'Ballad'] as const).map((kind, idx) => {
+                const covered = takes.some((t) => t.promptType === kind);
+                return (
+                  <React.Fragment key={kind}>
+                    {idx > 0 && <span aria-hidden="true">·</span>}
+                    <span className={covered ? 'text-[#34b368]' : 'text-[#7f8899]'}>
+                      {kind} {covered ? 'ready' : 'needed'}
+                    </span>
+                  </React.Fragment>
+                );
+              })}
             </div>
           </div>
         </div>
@@ -839,6 +887,26 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
               {generatingBark ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wand2 className="h-3.5 w-3.5 text-[#e59a2b]" />}
               Bark vocal draft
             </button>
+            {onSaveVoiceProfileToCloud && (
+              <button
+                type="button"
+                disabled={savingProfileCloud}
+                onClick={async () => {
+                  setSavingProfileCloud(true);
+                  try {
+                    await onSaveVoiceProfileToCloud(profile);
+                  } catch (err) {
+                    setVoiceError(err instanceof Error ? err.message : 'Could not save voice profile.');
+                  } finally {
+                    setSavingProfileCloud(false);
+                  }
+                }}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#2c3340] bg-[#1b1f27] px-3.5 py-2 text-xs font-medium text-[#f2f1ed] hover:border-[#34b368] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                {savingProfileCloud ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <CloudUpload className="h-3.5 w-3.5 text-[#34b368]" />}
+                Save profile to cloud
+              </button>
+            )}
           </div>
 
           {!hfConfigured && (
@@ -892,9 +960,31 @@ export const VoiceStudioView: React.FC<VoiceStudioViewProps> = ({
               Every take is checked for clipping, noise floor, signal-to-noise ratio, and silence. Clean &amp; normalize applies an 80Hz high-pass filter, trims silence, and exports 44.1kHz mono WAV at -1.0 dBFS.
             </p>
           </div>
-          <span className="text-xs font-mono tabular-nums text-[#9aa3b2]">
-            {takes.length} takes · {cleanedCount} cleaned
-          </span>
+          <div className="flex flex-wrap items-center gap-3">
+            {takes.some((t) => !t.cleaned) && (
+              <button
+                type="button"
+                disabled={Boolean(batchCleaningProgress || cleaningId)}
+                onClick={() => void handleCleanAllTakes()}
+                className="inline-flex items-center gap-1.5 rounded-lg bg-[#e59a2b] px-3 py-1.5 text-xs font-semibold text-[#0d0f12] hover:bg-[#f0ab42] disabled:opacity-50 whitespace-nowrap cursor-pointer"
+              >
+                {batchCleaningProgress ? (
+                  <>
+                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    Cleaning {batchCleaningProgress}
+                  </>
+                ) : (
+                  <>
+                    <Wand2 className="h-3.5 w-3.5" />
+                    Clean all takes
+                  </>
+                )}
+              </button>
+            )}
+            <span className="text-xs font-mono tabular-nums text-[#9aa3b2]">
+              {takes.length} takes · {cleanedCount} cleaned
+            </span>
+          </div>
         </div>
 
         {takes.length === 0 ? (

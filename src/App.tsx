@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import type { User } from 'firebase/auth';
 import { Download, Loader2 } from 'lucide-react';
-import { AppSection, AuditActor, HfStatus, Stem, Track } from './types';
+import { AppSection, AuditActor, AuditEntry, HfStatus, MemberRole, Stem, Track, WorkspaceMember } from './types';
 import { DEFAULT_CATALOG, HUMAN_CONTRIBUTION_OPTIONS, LICENSE_TIERS } from './data/defaultCatalog';
 import { computeSha256, studioEngine } from './audio/engine';
 import {
@@ -13,6 +13,19 @@ import {
 } from './utils/rightsDocs';
 import { clearAccessToken, googleSignIn, initAuth, logout } from './auth/googleAuth';
 import { ensureStudioFolderTree, findOrCreateFolder, uploadBlobToDrive } from './services/googleDrive';
+import {
+  deleteTrackFromCloud,
+  ensureWorkspaceAndMember,
+  fetchCloudCatalog,
+  listWorkspaceMembers,
+  migrateCatalogToCloud,
+  saveHardeningChecklistToCloud,
+  saveTrackToCloud,
+  saveVoiceProfileToCloud,
+  syncTrackSplitsToCloud,
+  testFirestoreConnection,
+  updateWorkspaceMemberRole,
+} from './services/firestoreSync';
 import { VoiceTake, VoiceTrainingProfile } from './utils/voiceDsp';
 import { StudioView } from './components/StudioView';
 import { CatalogView } from './components/CatalogView';
@@ -75,6 +88,24 @@ export default function App() {
     asrModels: [],
   });
 
+  // Cloud Firestore multi-user workspace state
+  const [cloudUser, setCloudUser] = useState<User | null>(null);
+  const [member, setMember] = useState<WorkspaceMember | null>(null);
+  const [members, setMembers] = useState<WorkspaceMember[]>([]);
+  const [cloudSyncStatus, setCloudSyncStatus] = useState<'idle' | 'syncing' | 'synced' | 'error'>('idle');
+  const [cloudError, setCloudError] = useState<string | null>(null);
+  const [hardeningChecklist, setHardeningChecklist] = useState<Record<string, boolean>>(() => {
+    try {
+      const saved = window.localStorage.getItem('new_dawn_hardening_checklist_v1');
+      return saved ? (JSON.parse(saved) as Record<string, boolean>) : {};
+    } catch {
+      return {};
+    }
+  });
+  const saveTimerRef = useRef<number | null>(null);
+  const pendingEditRef = useRef<AuditEntry | undefined>(undefined);
+  const pendingTrackRef = useRef<Track | null>(null);
+
   const lastTapRef = useRef<number>(0);
   const activeTrack = tracks.find((t) => t.id === activeId) || tracks[0];
 
@@ -85,8 +116,9 @@ export default function App() {
     }, 3400);
   }, []);
 
-  // Initialize Firebase Auth state listener
+  // Initialize Firebase Auth state listener + Firestore connection test
   useEffect(() => {
+    void testFirestoreConnection();
     const unsubscribe = initAuth(
       (signedInUser, accessToken) => {
         setDriveUser(signedInUser);
@@ -99,10 +131,60 @@ export default function App() {
         setDriveToken(null);
         setNeedsAuth(true);
         setIsCheckingAuth(false);
+      },
+      (user) => {
+        setCloudUser(user);
+        if (!user) {
+          setMember(null);
+          setMembers([]);
+          setCloudSyncStatus('idle');
+        }
       }
     );
     return unsubscribe;
   }, []);
+
+  // Bootstrap workspace membership, hardening checklist, and admin roster when signed in
+  const loadCloudCatalogAndMembers = useCallback(async (user: User, showToast = false) => {
+    setCloudSyncStatus('syncing');
+    setCloudError(null);
+    try {
+      const { workspace, member: currentMember } = await ensureWorkspaceAndMember(user);
+      setMember(currentMember);
+      if (workspace?.hardeningChecklist) {
+        setHardeningChecklist((prev) => ({ ...prev, ...workspace.hardeningChecklist }));
+      }
+      if (currentMember.role === 'admin') {
+        const roster = await listWorkspaceMembers();
+        setMembers(roster);
+      }
+      const fallbackCovers: Record<string, string> = {};
+      for (const dt of DEFAULT_CATALOG) {
+        if (dt.coverUrl) fallbackCovers[dt.id] = dt.coverUrl;
+      }
+      const cloudTracks = await fetchCloudCatalog(fallbackCovers);
+      if (cloudTracks.length > 0) {
+        setTracks(cloudTracks);
+        setActiveId((prev) => (cloudTracks.some((t) => t.id === prev) ? prev : cloudTracks[0].id));
+      }
+      setCloudSyncStatus('synced');
+      if (showToast) {
+        showNotice(
+          cloudTracks.length > 0
+            ? `Loaded ${cloudTracks.length} track(s) from Cloud Firestore.`
+            : 'Connected to Cloud Firestore. Use "Sync local catalog to cloud" to upload local tracks.'
+        );
+      }
+    } catch (err) {
+      setCloudSyncStatus('error');
+      setCloudError(err instanceof Error ? 'Unable to sync with Cloud Firestore.' : 'Cloud sync error.');
+    }
+  }, [showNotice]);
+
+  useEffect(() => {
+    if (!cloudUser) return;
+    void loadCloudCatalogAndMembers(cloudUser, false);
+  }, [cloudUser, loadCloudCatalogAndMembers]);
 
   // Load free Hugging Face server proxy status & allowlisted model options
   useEffect(() => {
@@ -198,6 +280,36 @@ export default function App() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activeTrack, isPlaying]);
 
+  const scheduleCloudTrackSave = useCallback(
+    (track: Track, latestEdit?: AuditEntry, splitsChanged = false) => {
+      if (!cloudUser || (member?.role !== 'admin' && member?.role !== 'producer')) return;
+      pendingTrackRef.current = track;
+      if (latestEdit) pendingEditRef.current = latestEdit;
+      if (saveTimerRef.current !== null) {
+        window.clearTimeout(saveTimerRef.current);
+      }
+      setCloudSyncStatus('syncing');
+      saveTimerRef.current = window.setTimeout(async () => {
+        const targetTrack = pendingTrackRef.current;
+        const editToLog = pendingEditRef.current;
+        pendingEditRef.current = undefined;
+        if (!targetTrack) return;
+        try {
+          await saveTrackToCloud(targetTrack, cloudUser.uid, editToLog);
+          if (splitsChanged) {
+            await syncTrackSplitsToCloud(targetTrack.id, targetTrack.splits, cloudUser.uid);
+          }
+          setCloudSyncStatus('synced');
+          setCloudError(null);
+        } catch {
+          setCloudSyncStatus('error');
+          setCloudError('Could not save latest edit to Cloud Firestore.');
+        }
+      }, 1200);
+    },
+    [cloudUser, member?.role]
+  );
+
   const updateActiveTrack = useCallback(
     (
       updater: (track: Track) => Track,
@@ -205,28 +317,37 @@ export default function App() {
       logCategory: 'Lyrics' | 'Arrangement' | 'DSP' | 'Prompt' | 'Master' | 'Rights' = 'DSP',
       actor: AuditActor = 'Human'
     ) => {
+      let savedNext: Track | null = null;
+      let createdEdit: AuditEntry | undefined;
+      let splitsChanged = false;
       setTracks((prev) =>
         prev.map((track) => {
           if (track.id !== activeTrack.id) return track;
           const next = updater(track);
-          if (!logNote) return next;
-          return {
-            ...next,
-            edits: [
-              {
-                id: `ev-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
-                ts: nowTimestamp(),
-                actor,
-                category: logCategory,
-                note: logNote,
-              },
-              ...next.edits,
-            ].slice(0, 80),
+          splitsChanged = next.splits !== track.splits;
+          if (!logNote) {
+            savedNext = next;
+            return next;
+          }
+          createdEdit = {
+            id: `ev-${Date.now()}-${Math.floor(Math.random() * 1000)}`,
+            ts: nowTimestamp(),
+            actor,
+            category: logCategory,
+            note: logNote,
           };
+          savedNext = {
+            ...next,
+            edits: [createdEdit, ...next.edits].slice(0, 80),
+          };
+          return savedNext;
         })
       );
+      if (savedNext) {
+        scheduleCloudTrackSave(savedNext, createdEdit, splitsChanged);
+      }
     },
-    [activeTrack.id]
+    [activeTrack.id, scheduleCloudTrackSave]
   );
 
   const handleStop = useCallback(() => {
@@ -790,7 +911,70 @@ export default function App() {
     const remaining = tracks.filter((t) => t.id !== id);
     setTracks(remaining);
     if (id === activeId) setActiveId(remaining[0].id);
+    if (cloudUser && member?.role === 'admin') {
+      void deleteTrackFromCloud(id).catch(() => {
+        setCloudError('Removed locally, but could not delete cloud record.');
+      });
+    }
     showNotice('Removed track from catalog.');
+  };
+
+  const handleMigrateLocalCatalog = async () => {
+    if (!cloudUser) return;
+    setCloudSyncStatus('syncing');
+    setCloudError(null);
+    try {
+      const migrated = await migrateCatalogToCloud(tracks, cloudUser.uid);
+      setCloudSyncStatus('synced');
+      showNotice(
+        migrated > 0
+          ? `Uploaded ${migrated} track(s) to Cloud Firestore.`
+          : 'All current local tracks already exist in Cloud Firestore.'
+      );
+    } catch {
+      setCloudSyncStatus('error');
+      setCloudError('Migration failed. Verify your Producer or Admin role.');
+    }
+  };
+
+  const handleRefreshFromCloud = async () => {
+    if (!cloudUser) return;
+    await loadCloudCatalogAndMembers(cloudUser, true);
+  };
+
+  const handleUpdateMemberRole = async (uid: string, role: MemberRole) => {
+    try {
+      await updateWorkspaceMemberRole(uid, role);
+      setMembers((prev) => prev.map((m) => (m.uid === uid ? { ...m, role } : m)));
+      showNotice(`Updated member role to ${role}.`);
+    } catch {
+      setCloudError('Could not update member role.');
+    }
+  };
+
+  const handleToggleHardeningItem = (id: string) => {
+    setHardeningChecklist((prev) => {
+      const next = { ...prev, [id]: !prev[id] };
+      try {
+        window.localStorage.setItem('new_dawn_hardening_checklist_v1', JSON.stringify(next));
+      } catch {
+        // ignore storage quota errors
+      }
+      if (cloudUser && member?.role === 'admin') {
+        void saveHardeningChecklistToCloud(next).catch(() => {
+          setCloudError('Saved checklist locally, but could not sync to Cloud Firestore.');
+        });
+      }
+      return next;
+    });
+  };
+
+  const handleSaveVoiceProfileToCloud = async (profile: VoiceTrainingProfile) => {
+    if (!cloudUser) {
+      throw new Error('Sign in with Google first to save voice profiles to the cloud.');
+    }
+    await saveVoiceProfileToCloud(profile, cloudUser.uid);
+    showNotice(`Saved voice profile "${profile.voiceName}" to Cloud Firestore.`);
   };
 
   const handleExportCatalog = () => {
@@ -933,6 +1117,11 @@ export default function App() {
             onSaveColabNotebookToDrive={(fileName, content, subFolderName) =>
               handleSaveNotebookToDrive(fileName, content, 'voice', subFolderName)
             }
+            onSaveVoiceProfileToCloud={
+              cloudUser && (member?.role === 'admin' || member?.role === 'producer')
+                ? handleSaveVoiceProfileToCloud
+                : undefined
+            }
             onConnectDrivePrompt={() => setSection('drive')}
             onImportTakeToStudio={async (take) => {
               const file = new File([take.blob], take.fileName, { type: take.blob.type || 'audio/wav' });
@@ -1003,6 +1192,18 @@ export default function App() {
             activeTrack={activeTrack}
             hfStatus={hfStatus}
             driveConnected={Boolean(driveToken && !needsAuth)}
+            cloudUser={cloudUser}
+            member={member}
+            members={members}
+            cloudSyncStatus={cloudSyncStatus}
+            cloudError={cloudError}
+            hardeningChecklist={hardeningChecklist}
+            isSigningIn={isSigningIn}
+            onSignIn={handleGoogleSignIn}
+            onMigrateLocalCatalog={handleMigrateLocalCatalog}
+            onRefreshFromCloud={handleRefreshFromCloud}
+            onUpdateMemberRole={handleUpdateMemberRole}
+            onToggleHardeningItem={handleToggleHardeningItem}
             onConnectDrivePrompt={() => setSection('drive')}
             onSaveDemucsNotebookToDrive={(fileName, content) =>
               handleSaveNotebookToDrive(fileName, content, 'masters')

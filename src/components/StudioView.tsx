@@ -404,15 +404,27 @@ export const StudioView: React.FC<StudioViewProps> = ({
         onDrop={handleDrop}
       >
         {apiError && (
-          <div className="flex items-center justify-between gap-4 rounded-lg border border-[#d9534f]/40 bg-[#d9534f]/10 px-4 py-3 text-sm text-[#fecaca]">
-            <span>{apiError}</span>
-            <button
-              type="button"
-              onClick={onDismissError}
-              className="text-xs font-semibold text-[#fca5a5] underline hover:text-white whitespace-nowrap cursor-pointer"
-            >
-              Dismiss
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-[#d9534f]/40 bg-[#d9534f]/10 px-4 py-3 text-sm text-[#fecaca]">
+            <span className="min-w-0 flex-1">{apiError}</span>
+            <div className="flex items-center gap-3 shrink-0">
+              {genEngine === 'musicgen' && onGenerateHfMusic && newPrompt.trim() && apiError.toLowerCase().includes('warming up') && (
+                <button
+                  type="button"
+                  disabled={isGenerating}
+                  onClick={() => void onGenerateHfMusic(newTitle, newPrompt, hfModel)}
+                  className="text-xs font-semibold text-[#e59a2b] underline hover:text-[#f0ab42] whitespace-nowrap cursor-pointer disabled:opacity-50"
+                >
+                  Retry now
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onDismissError}
+                className="text-xs font-semibold text-[#fca5a5] underline hover:text-white whitespace-nowrap cursor-pointer"
+              >
+                Dismiss
+              </button>
+            </div>
           </div>
         )}
 

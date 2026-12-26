@@ -1,15 +1,29 @@
 import React, { useMemo, useState } from 'react';
+import type { User } from 'firebase/auth';
 import { CloudUpload, Download, Loader2, Save, Wand2 } from 'lucide-react';
-import { HfStatus, Track } from '../types';
+import { HfStatus, MemberRole, Track, WorkspaceMember } from '../types';
 import { RELEASE_CHECKLIST_ITEMS } from '../data/defaultCatalog';
 import { analyzeLyrics, downloadBlob } from '../utils/rightsDocs';
 import { buildDemucsColabNotebook } from '../utils/colabNotebooks';
 import { getScaleFrequencies } from '../audio/engine';
+import { CloudSyncAdminPanel } from './CloudSyncAdminPanel';
 
 interface ToolsViewProps {
   activeTrack: Track;
   hfStatus?: HfStatus;
   driveConnected?: boolean;
+  cloudUser?: User | null;
+  member?: WorkspaceMember | null;
+  members?: WorkspaceMember[];
+  cloudSyncStatus?: 'idle' | 'syncing' | 'synced' | 'error';
+  cloudError?: string | null;
+  hardeningChecklist?: Record<string, boolean>;
+  isSigningIn?: boolean;
+  onSignIn?: () => Promise<void>;
+  onMigrateLocalCatalog?: () => Promise<void>;
+  onRefreshFromCloud?: () => Promise<void>;
+  onUpdateMemberRole?: (uid: string, role: MemberRole) => Promise<void>;
+  onToggleHardeningItem?: (id: string) => void;
   onConnectDrivePrompt?: () => void;
   onSaveDemucsNotebookToDrive?: (fileName: string, content: string) => Promise<void>;
   onUpdateTrack: (
@@ -46,6 +60,18 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
   activeTrack,
   hfStatus,
   driveConnected,
+  cloudUser = null,
+  member = null,
+  members = [],
+  cloudSyncStatus = 'idle',
+  cloudError = null,
+  hardeningChecklist = {},
+  isSigningIn = false,
+  onSignIn,
+  onMigrateLocalCatalog,
+  onRefreshFromCloud,
+  onUpdateMemberRole,
+  onToggleHardeningItem,
   onConnectDrivePrompt,
   onSaveDemucsNotebookToDrive,
   onUpdateTrack,
@@ -405,6 +431,24 @@ export const ToolsView: React.FC<ToolsViewProps> = ({
       </div>
       {demucsError && <p className="text-xs text-[#fca5a5]">{demucsError}</p>}
     </section>
+
+    {/* Cloud Sync, Label Roles & Domain Hardening */}
+    {onSignIn && onMigrateLocalCatalog && onRefreshFromCloud && onUpdateMemberRole && onToggleHardeningItem && (
+      <CloudSyncAdminPanel
+        cloudUser={cloudUser}
+        member={member}
+        members={members}
+        cloudSyncStatus={cloudSyncStatus}
+        cloudError={cloudError}
+        hardeningChecklist={hardeningChecklist}
+        isSigningIn={isSigningIn}
+        onSignIn={onSignIn}
+        onMigrateLocalCatalog={onMigrateLocalCatalog}
+        onRefreshFromCloud={onRefreshFromCloud}
+        onUpdateMemberRole={onUpdateMemberRole}
+        onToggleHardeningItem={onToggleHardeningItem}
+      />
+    )}
     </div>
   );
 };

@@ -1,0 +1,364 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: default deny everything
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // --- Primitive Helpers ---
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrappedAdmin() {
+      return isVerified() && request.auth.token.email == 'new.dawn.industries2026@gmail.com';
+    }
+
+    function memberPath(workspaceId, uid) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/members/$(uid);
+    }
+
+    function workspacePath(workspaceId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId);
+    }
+
+    function trackPath(workspaceId, trackId) {
+      return /databases/$(database)/documents/workspaces/$(workspaceId)/tracks/$(trackId);
+    }
+
+    function isMember(workspaceId) {
+      return isBootstrappedAdmin() || (isVerified() && exists(memberPath(workspaceId, request.auth.uid)));
+    }
+
+    function isWorkspaceAdmin(workspaceId) {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && exists(memberPath(workspaceId, request.auth.uid))
+        && get(memberPath(workspaceId, request.auth.uid)).data.role == 'admin'
+      );
+    }
+
+    function isProducerOrAdmin(workspaceId) {
+      return isBootstrappedAdmin() || (
+        isVerified()
+        && exists(memberPath(workspaceId, request.auth.uid))
+        && get(memberPath(workspaceId, request.auth.uid)).data.role in ['admin', 'producer']
+      );
+    }
+
+    function isBoundedString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptionalString(data, field, maxLen) {
+      return !(field in data) || data[field] == null || (data[field] is string && data[field].size() <= maxLen);
+    }
+
+    function isValidStringList(val, maxItems) {
+      return val is list && val.size() <= maxItems && (val.size() == 0 || (val[0] is string && val[0].size() <= 140));
+    }
+
+    function isValidStemList(val) {
+      return val is list && val.size() >= 1 && val.size() <= 4 && val[0] is map;
+    }
+
+    // --- Validation Blueprints (called on both create and update) ---
+    function isValidWorkspace(data) {
+      return data is map
+        && data.keys().hasAll(['name', 'defaultPro', 'isrcPrefix', 'ownerUid', 'hardeningChecklist', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'defaultPro', 'isrcPrefix', 'ownerUid', 'hardeningChecklist', 'createdAt', 'updatedAt'])
+        && isBoundedString(data.name, 1, 100)
+        && isBoundedString(data.defaultPro, 1, 24)
+        && isBoundedString(data.isrcPrefix, 2, 20)
+        && data.isrcPrefix.matches('^[A-Z0-9\\-]+$')
+        && isValidId(data.ownerUid)
+        && data.hardeningChecklist is map
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data) {
+      return data is map
+        && data.keys().hasAll(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && isBoundedString(data.email, 3, 160)
+        && isBoundedString(data.displayName, 1, 100)
+        && data.role in ['admin', 'producer', 'viewer']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTrack(data) {
+      return data is map
+        && data.keys().hasAll([
+          'title', 'isrc', 'upc', 'genre', 'bpm', 'swing', 'pitch', 'key',
+          'prompt', 'labelName', 'proAffiliation', 'sha256', 'lyrics', 'notes',
+          'rate', 'trimStart', 'trimEnd', 'dsp', 'stems', 'contributions',
+          'releaseChecklist', 'license', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'title', 'isrc', 'upc', 'genre', 'bpm', 'swing', 'pitch', 'key',
+          'prompt', 'labelName', 'proAffiliation', 'sha256', 'fileName',
+          'lyrics', 'notes', 'lastProducerNote', 'rate', 'trimStart', 'trimEnd',
+          'dsp', 'stems', 'contributions', 'releaseChecklist', 'license',
+          'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.title, 1, 140)
+        && isBoundedString(data.isrc, 1, 40)
+        && isBoundedString(data.upc, 0, 32)
+        && isBoundedString(data.genre, 0, 80)
+        && data.bpm is number && data.bpm >= 40 && data.bpm <= 220
+        && data.swing is number && data.swing >= 0 && data.swing <= 60
+        && data.pitch is number && data.pitch >= -12 && data.pitch <= 12
+        && isBoundedString(data.key, 1, 24)
+        && isBoundedString(data.prompt, 0, 1200)
+        && isBoundedString(data.labelName, 0, 100)
+        && isBoundedString(data.proAffiliation, 0, 24)
+        && isBoundedString(data.sha256, 0, 128)
+        && isValidOptionalString(data, 'fileName', 180)
+        && isBoundedString(data.lyrics, 0, 12000)
+        && isBoundedString(data.notes, 0, 4000)
+        && isValidOptionalString(data, 'lastProducerNote', 600)
+        && data.rate is number && data.rate >= 0.5 && data.rate <= 2.0
+        && data.trimStart is number && data.trimStart >= 0 && data.trimStart <= 95
+        && data.trimEnd is number && data.trimEnd >= 5 && data.trimEnd <= 100
+        && data.dsp is map
+        && isValidStemList(data.stems)
+        && isValidStringList(data.contributions, 12)
+        && data.releaseChecklist is map
+        && data.license is map
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditEdit(data) {
+      return data is map
+        && data.keys().hasAll(['ts', 'actor', 'category', 'note', 'authorUid', 'createdAt'])
+        && data.keys().hasOnly(['ts', 'actor', 'category', 'note', 'authorUid', 'createdAt'])
+        && isBoundedString(data.ts, 1, 40)
+        && data.actor in ['Human', 'AI-Assisted', 'Hybrid']
+        && data.category in ['Lyrics', 'Arrangement', 'DSP', 'Prompt', 'Master', 'Rights']
+        && isBoundedString(data.note, 1, 500)
+        && isValidId(data.authorUid)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidSplitEntry(data) {
+      return data is map
+        && data.keys().hasAll(['name', 'role', 'pro', 'ipi', 'pct', 'ownerUid', 'updatedAt'])
+        && data.keys().hasOnly(['name', 'role', 'pro', 'ipi', 'pct', 'ownerUid', 'updatedAt'])
+        && isBoundedString(data.name, 1, 120)
+        && isBoundedString(data.role, 0, 120)
+        && isBoundedString(data.pro, 0, 24)
+        && isBoundedString(data.ipi, 0, 40)
+        && data.pct is number && data.pct >= 0 && data.pct <= 100
+        && isValidId(data.ownerUid)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVoiceProfile(data) {
+      return data is map
+        && data.keys().hasAll([
+          'voiceName', 'artistName', 'vocalRange', 'timbreNotes',
+          'deliveryStyle', 'referenceGenres', 'ttsBaseVoice',
+          'consentConfirmed', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'voiceName', 'artistName', 'vocalRange', 'timbreNotes',
+          'deliveryStyle', 'referenceGenres', 'ttsBaseVoice',
+          'consentConfirmed', 'driveFolderName', 'ownerUid', 'createdAt', 'updatedAt'
+        ])
+        && isBoundedString(data.voiceName, 1, 100)
+        && isBoundedString(data.artistName, 0, 100)
+        && isBoundedString(data.vocalRange, 0, 80)
+        && isBoundedString(data.timbreNotes, 0, 600)
+        && isBoundedString(data.deliveryStyle, 0, 300)
+        && isBoundedString(data.referenceGenres, 0, 240)
+        && data.ttsBaseVoice in ['Charon', 'Fenrir', 'Puck', 'Kore', 'Zephyr']
+        && data.consentConfirmed is bool
+        && isValidOptionalString(data, 'driveFolderName', 140)
+        && isValidId(data.ownerUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // --- Workspaces ---
+    match /workspaces/{workspaceId} {
+      allow get: if isValidId(workspaceId) && isMember(workspaceId);
+      allow list: if false;
+
+      allow create: if isValidId(workspaceId)
+        && isBootstrappedAdmin()
+        && isValidWorkspace(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidId(workspaceId)
+        && isValidWorkspace(incoming())
+        && isWorkspaceAdmin(workspaceId)
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'defaultPro', 'isrcPrefix', 'hardeningChecklist', 'updatedAt'
+        ]);
+
+      allow delete: if false;
+
+      // --- Members (PII-isolated: email readable only by self or workspace admin) ---
+      match /members/{memberUid} {
+        allow get: if isValidId(workspaceId) && isValidId(memberUid)
+          && isVerified()
+          && (request.auth.uid == memberUid || isWorkspaceAdmin(workspaceId));
+
+        allow list: if isWorkspaceAdmin(workspaceId);
+
+        allow create: if isValidId(workspaceId) && isValidId(memberUid)
+          && isVerified()
+          && isValidMember(incoming())
+          && incoming().uid == memberUid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (isBootstrappedAdmin() && memberUid == request.auth.uid && incoming().role == 'admin')
+            || isWorkspaceAdmin(workspaceId)
+            || (memberUid == request.auth.uid && incoming().email == request.auth.token.email && incoming().role == 'viewer')
+          );
+
+        allow update: if isValidId(workspaceId) && isValidId(memberUid)
+          && isValidMember(incoming())
+          && incoming().uid == existing().uid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (isWorkspaceAdmin(workspaceId) && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role', 'updatedAt']))
+            || (isVerified() && request.auth.uid == memberUid && incoming().role == existing().role && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']))
+          );
+
+        allow delete: if isValidId(workspaceId) && isValidId(memberUid)
+          && isWorkspaceAdmin(workspaceId)
+          && memberUid != request.auth.uid;
+      }
+
+      // --- Tracks (Shared label catalog) ---
+      match /tracks/{trackId} {
+        allow get: if isValidId(workspaceId) && isValidId(trackId) && isMember(workspaceId);
+        allow list: if isMember(workspaceId) && existing().labelName is string;
+
+        allow create: if isValidId(workspaceId) && isValidId(trackId)
+          && isValidTrack(incoming())
+          && isProducerOrAdmin(workspaceId)
+          && exists(workspacePath(workspaceId))
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(workspaceId) && isValidId(trackId)
+          && isValidTrack(incoming())
+          && isProducerOrAdmin(workspaceId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title', 'genre', 'bpm', 'swing', 'pitch', 'key', 'prompt',
+            'sha256', 'fileName', 'lyrics', 'notes', 'lastProducerNote',
+            'rate', 'trimStart', 'trimEnd', 'dsp', 'stems', 'contributions',
+            'releaseChecklist', 'license', 'isrc', 'upc', 'proAffiliation',
+            'labelName', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(workspaceId) && isValidId(trackId)
+          && isWorkspaceAdmin(workspaceId);
+
+        // --- Immutable Authorship Audit Trail ---
+        match /edits/{editId} {
+          allow get: if isValidId(workspaceId) && isValidId(trackId) && isValidId(editId) && isMember(workspaceId);
+          allow list: if isMember(workspaceId) && existing().authorUid is string;
+
+          allow create: if isValidId(workspaceId) && isValidId(trackId) && isValidId(editId)
+            && isValidAuditEdit(incoming())
+            && isProducerOrAdmin(workspaceId)
+            && exists(trackPath(workspaceId, trackId))
+            && incoming().authorUid == request.auth.uid
+            && incoming().createdAt == request.time;
+
+          allow update: if false;
+          allow delete: if isValidId(workspaceId) && isValidId(trackId) && isValidId(editId)
+            && isWorkspaceAdmin(workspaceId);
+        }
+
+        // --- Split Sheet Entries ---
+        match /splits/{splitId} {
+          allow get: if isValidId(workspaceId) && isValidId(trackId) && isValidId(splitId) && isMember(workspaceId);
+          allow list: if isMember(workspaceId) && existing().ownerUid is string;
+
+          allow create: if isValidId(workspaceId) && isValidId(trackId) && isValidId(splitId)
+            && isValidSplitEntry(incoming())
+            && isProducerOrAdmin(workspaceId)
+            && exists(trackPath(workspaceId, trackId))
+            && incoming().ownerUid == request.auth.uid
+            && incoming().updatedAt == request.time;
+
+          allow update: if isValidId(workspaceId) && isValidId(trackId) && isValidId(splitId)
+            && isValidSplitEntry(incoming())
+            && isProducerOrAdmin(workspaceId)
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().updatedAt == request.time
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'role', 'pro', 'ipi', 'pct', 'updatedAt']);
+
+          allow delete: if isValidId(workspaceId) && isValidId(trackId) && isValidId(splitId)
+            && isProducerOrAdmin(workspaceId);
+        }
+      }
+
+      // --- Voice Profiles ---
+      match /voiceProfiles/{profileId} {
+        allow get: if isValidId(workspaceId) && isValidId(profileId) && isMember(workspaceId);
+        allow list: if isMember(workspaceId) && existing().ownerUid is string;
+
+        allow create: if isValidId(workspaceId) && isValidId(profileId)
+          && isValidVoiceProfile(incoming())
+          && isProducerOrAdmin(workspaceId)
+          && exists(workspacePath(workspaceId))
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+
+        allow update: if isValidId(workspaceId) && isValidId(profileId)
+          && isValidVoiceProfile(incoming())
+          && isProducerOrAdmin(workspaceId)
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'voiceName', 'artistName', 'vocalRange', 'timbreNotes',
+            'deliveryStyle', 'referenceGenres', 'ttsBaseVoice',
+            'consentConfirmed', 'driveFolderName', 'updatedAt'
+          ]);
+
+        allow delete: if isValidId(workspaceId) && isValidId(profileId)
+          && isWorkspaceAdmin(workspaceId);
+      }
+    }
+  }
+}

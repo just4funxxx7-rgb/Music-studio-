@@ -3,6 +3,7 @@
   "appId": "1:776873929801:web:2e1e33c0a9a58d86776398",
   "apiKey": "AIzaSyC2zxhrQJbDtTH49N2wN6liOztMMbyQkYQ",
   "authDomain": "gen-lang-client-0132814653.firebaseapp.com",
+  "firestoreDatabaseId": "ai-studio-newdawnmusicstud-2012a940-7f76-4829-9e6f-6e6ae3d13a7c",
   "storageBucket": "gen-lang-client-0132814653.firebasestorage.app",
   "messagingSenderId": "776873929801",
   "measurementId": "",

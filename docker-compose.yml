@@ -11,6 +11,8 @@ services:
       GEMINI_API_KEY: "${GEMINI_API_KEY:-}"
       HF_TOKEN: "${HF_TOKEN:-}"
       APP_URL: "${APP_URL:-https://studio.example.com}"
+      CF_ACCESS_TEAM_DOMAIN: "${CF_ACCESS_TEAM_DOMAIN:-}"
+      CF_ACCESS_AUD: "${CF_ACCESS_AUD:-}"
     # Bound only to loopback so external traffic must come through Cloudflare Tunnel.
     ports:
       - "127.0.0.1:3000:3000"

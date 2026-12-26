@@ -6,6 +6,7 @@ import {
   onAuthStateChanged,
   User,
 } from 'firebase/auth';
+import { getFirestore } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export const SCOPES = [
@@ -24,8 +25,9 @@ export const SCOPES = [
   'https://www.googleapis.com/auth/drive.scripts',
 ];
 
-const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
-const auth = getAuth(app);
+export const app = getApps().length > 0 ? getApps()[0] : initializeApp(firebaseConfig);
+export const auth = getAuth(app);
+export const db = getFirestore(app, firebaseConfig.firestoreDatabaseId);
 
 const provider = new GoogleAuthProvider();
 for (const scope of SCOPES) {
@@ -39,9 +41,11 @@ let cachedAccessToken: string | null = null;
 
 export const initAuth = (
   onAuthSuccess?: (user: User, token: string) => void,
-  onAuthFailure?: () => void
+  onAuthFailure?: () => void,
+  onCloudUser?: (user: User | null) => void
 ) => {
   return onAuthStateChanged(auth, (user: User | null) => {
+    onCloudUser?.(user);
     if (user) {
       if (cachedAccessToken) {
         onAuthSuccess?.(user, cachedAccessToken);
@@ -81,3 +85,4 @@ export const logout = async () => {
   await auth.signOut();
   cachedAccessToken = null;
 };
+

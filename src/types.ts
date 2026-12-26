@@ -131,3 +131,23 @@ export interface HfStatus {
   asrModels: HfModelOption[];
 }
 
+export type MemberRole = 'admin' | 'producer' | 'viewer';
+
+export interface WorkspaceMember {
+  uid: string;
+  email: string;
+  displayName: string;
+  role: MemberRole;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface WorkspaceInfo {
+  id: string;
+  name: string;
+  defaultPro: string;
+  isrcPrefix: string;
+  hardeningChecklist: Record<string, boolean>;
+}
+
+

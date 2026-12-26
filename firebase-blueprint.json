@@ -1,0 +1,400 @@
+{
+  "entities": {
+    "Workspace": {
+      "title": "Workspace",
+      "description": "Independent label workspace settings and domain hardening checklist for New Dawn Industries.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Label display name."
+        },
+        "defaultPro": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 24,
+          "description": "Default Performing Rights Organization (BMI, ASCAP, SESAC)."
+        },
+        "isrcPrefix": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 20,
+          "pattern": "^[A-Z0-9\\-]+$",
+          "description": "ISRC registrant prefix assigned to the label."
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the initial workspace administrator."
+        },
+        "hardeningChecklist": {
+          "type": "object",
+          "description": "Boolean map tracking Cloudflare SSL, Access, and email hardening tasks."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when workspace was last modified."
+        }
+      },
+      "required": ["name", "defaultPro", "isrcPrefix", "ownerUid", "hardeningChecklist", "createdAt", "updatedAt"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Authorized label collaborator account and RBAC role. Email PII is restricted to owner and admin reads.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Auth UID of the member."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 160,
+          "description": "Verified email address (PII)."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100,
+          "description": "Human-readable collaborator name."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["admin", "producer", "viewer"],
+          "description": "Access level inside the workspace."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when member joined."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of latest role or profile update."
+        }
+      },
+      "required": ["uid", "email", "displayName", "role", "createdAt", "updatedAt"]
+    },
+    "Track": {
+      "title": "Track",
+      "description": "Cloud-synced track metadata, DSP rack preset, stem pattern, lyrics, license configuration, and SHA-256 hash. Binary audio remains in Google Drive.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 140
+        },
+        "isrc": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "upc": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "genre": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "bpm": {
+          "type": "number"
+        },
+        "swing": {
+          "type": "number"
+        },
+        "pitch": {
+          "type": "number"
+        },
+        "key": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "prompt": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "labelName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "proAffiliation": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "sha256": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fileName": {
+          "type": "string",
+          "maxLength": 180
+        },
+        "lyrics": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "lastProducerNote": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "rate": {
+          "type": "number"
+        },
+        "trimStart": {
+          "type": "number"
+        },
+        "trimEnd": {
+          "type": "number"
+        },
+        "dsp": {
+          "type": "object"
+        },
+        "stems": {
+          "type": "array"
+        },
+        "contributions": {
+          "type": "array"
+        },
+        "releaseChecklist": {
+          "type": "object"
+        },
+        "license": {
+          "type": "object"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "title",
+        "isrc",
+        "upc",
+        "genre",
+        "bpm",
+        "swing",
+        "pitch",
+        "key",
+        "prompt",
+        "labelName",
+        "proAffiliation",
+        "sha256",
+        "lyrics",
+        "notes",
+        "rate",
+        "trimStart",
+        "trimEnd",
+        "dsp",
+        "stems",
+        "contributions",
+        "releaseChecklist",
+        "license",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "AuditEdit": {
+      "title": "AuditEdit",
+      "description": "Immutable authorship audit log entry supporting USCO copyright disclosures.",
+      "type": "object",
+      "properties": {
+        "ts": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 40
+        },
+        "actor": {
+          "type": "string",
+          "enum": ["Human", "AI-Assisted", "Hybrid"]
+        },
+        "category": {
+          "type": "string",
+          "enum": ["Lyrics", "Arrangement", "DSP", "Prompt", "Master", "Rights"]
+        },
+        "note": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 500
+        },
+        "authorUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ts", "actor", "category", "note", "authorUid", "createdAt"]
+    },
+    "SplitEntry": {
+      "title": "SplitEntry",
+      "description": "Royalty split sheet participant entry linked to a track.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120
+        },
+        "role": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "pro": {
+          "type": "string",
+          "maxLength": 24
+        },
+        "ipi": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "pct": {
+          "type": "number"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["name", "role", "pro", "ipi", "pct", "ownerUid", "updatedAt"]
+    },
+    "VoiceProfile": {
+      "title": "VoiceProfile",
+      "description": "Metadata and RVC training blueprint for a label voice profile. Raw WAV audio stays in Google Drive.",
+      "type": "object",
+      "properties": {
+        "voiceName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "artistName": {
+          "type": "string",
+          "maxLength": 100
+        },
+        "vocalRange": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "timbreNotes": {
+          "type": "string",
+          "maxLength": 600
+        },
+        "deliveryStyle": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "referenceGenres": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "ttsBaseVoice": {
+          "type": "string",
+          "enum": ["Charon", "Fenrir", "Puck", "Kore", "Zephyr"]
+        },
+        "consentConfirmed": {
+          "type": "boolean"
+        },
+        "driveFolderName": {
+          "type": "string",
+          "maxLength": 140
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "voiceName",
+        "artistName",
+        "vocalRange",
+        "timbreNotes",
+        "deliveryStyle",
+        "referenceGenres",
+        "ttsBaseVoice",
+        "consentConfirmed",
+        "ownerUid",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/workspaces/{workspaceId}": {
+      "schema": { "$ref": "#/entities/Workspace" },
+      "description": "Root record for New Dawn Industries label settings and domain hardening checklist."
+    },
+    "/workspaces/{workspaceId}/members/{memberUid}": {
+      "schema": { "$ref": "#/entities/Member" },
+      "description": "Workspace member roster and RBAC roles with owner/admin PII isolation."
+    },
+    "/workspaces/{workspaceId}/tracks/{trackId}": {
+      "schema": { "$ref": "#/entities/Track" },
+      "description": "Shared cloud-synced track catalog metadata, DSP presets, stems, lyrics, and licensing fields."
+    },
+    "/workspaces/{workspaceId}/tracks/{trackId}/edits/{editId}": {
+      "schema": { "$ref": "#/entities/AuditEdit" },
+      "description": "Append-only USCO human authorship audit history for each track."
+    },
+    "/workspaces/{workspaceId}/tracks/{trackId}/splits/{splitId}": {
+      "schema": { "$ref": "#/entities/SplitEntry" },
+      "description": "Publishing and master royalty split sheet entries per track."
+    },
+    "/workspaces/{workspaceId}/voiceProfiles/{profileId}": {
+      "schema": { "$ref": "#/entities/VoiceProfile" },
+      "description": "Saved singing voice profile recipes and Google Drive dataset references."
+    }
+  }
+}
